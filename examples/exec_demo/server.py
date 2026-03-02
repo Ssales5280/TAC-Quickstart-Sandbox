@@ -261,8 +261,9 @@ async def webhook_handler(request: Request) -> JSONResponse:
         raw_body = await request.body()
         body_str = raw_body.decode("utf-8")
 
-        # Validate Twilio webhook signature
-        if not validate_twilio_webhook(request, tac.config.twilio_auth_token, body_str):
+        # Validate Twilio webhook signature (skip in development if configured)
+        skip_validation = os.environ.get("TWILIO_TAC_SKIP_WEBHOOK_VALIDATION", "false").lower() == "true"
+        if not skip_validation and not validate_twilio_webhook(request, tac.config.twilio_auth_token, body_str):
             logger.warning("Invalid Twilio webhook signature")
             return JSONResponse(content={"error": "Invalid signature"}, status_code=403)
 
@@ -289,8 +290,9 @@ async def post_twiml(request: Request) -> Response:
     form_data = await request.form()
     form_dict = {key: str(value) for key, value in form_data.items()}
 
-    # Validate Twilio webhook signature
-    if not validate_twilio_webhook(request, tac.config.twilio_auth_token, form_dict):
+    # Validate Twilio webhook signature (skip in development if configured)
+    skip_validation = os.environ.get("TWILIO_TAC_SKIP_WEBHOOK_VALIDATION", "false").lower() == "true"
+    if not skip_validation and not validate_twilio_webhook(request, tac.config.twilio_auth_token, form_dict):
         logger.warning("Invalid Twilio webhook signature for /twiml")
         return Response(content="Invalid signature", status_code=403)
 
@@ -355,8 +357,9 @@ async def conversation_relay_callback(request: Request) -> Response:
     form_data = await request.form()
     form_dict = {key: str(value) for key, value in form_data.items()}
 
-    # Validate Twilio webhook signature
-    if not validate_twilio_webhook(request, tac.config.twilio_auth_token, form_dict):
+    # Validate Twilio webhook signature (skip in development if configured)
+    skip_validation = os.environ.get("TWILIO_TAC_SKIP_WEBHOOK_VALIDATION", "false").lower() == "true"
+    if not skip_validation and not validate_twilio_webhook(request, tac.config.twilio_auth_token, form_dict):
         logger.warning("Invalid Twilio webhook signature for /conversation-relay-callback")
         return Response(content="Invalid signature", status_code=403)
 
