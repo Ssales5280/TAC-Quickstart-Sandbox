@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from llm_service import LLMService  # type: ignore[import-not-found]
 
 from tac import TAC, TACConfig, get_logger
+from tac.channels.sms import SMSChannel
 from tac.channels.voice import VoiceChannel
 from tac.models.session import ConversationSession
 from tac.models.tac import TACMemoryResponse
@@ -46,6 +47,7 @@ system_prompt = "You're a helpful assistant that helps users over the phone."
 # These will be initialized in __main__
 tac: Optional[TAC] = None
 voice_channel: Optional[VoiceChannel] = None
+sms_channel: Optional[SMSChannel] = None
 llm_service: Optional[LLMService] = None
 
 
@@ -57,27 +59,39 @@ async def handle_message_ready(
     """
     Callback invoked when a message is ready to be processed.
 
-    This callback is always triggered for voice messages. With SessionManager,
-    streaming tasks can be automatically cancelled when interrupts occur.
+    Handles both voice (streaming) and SMS (non-streaming) channels.
     """
-    logger.debug(f"[CALLBACK] Processing message: {user_message[:50]}")
+    logger.debug(f"[CALLBACK] Processing message on {context.channel}: {user_message[:50]}")
 
-    # Create inline async generator for streaming
-    async def stream_response() -> AsyncGenerator[str, None]:
+    if context.channel == "voice":
+        # Voice: stream response
+        async def stream_response() -> AsyncGenerator[str, None]:
+            if llm_service:
+                async for chunk in llm_service.stream_response(
+                    user_message, context.conversation_id, context
+                ):
+                    yield chunk
+            else:
+                logger.error("LLM service not initialized")
+                yield "I'm sorry, something went wrong."
+
+        if voice_channel:
+            await voice_channel.send_response(context.conversation_id, stream_response())
+        else:
+            logger.error("Voice channel not initialized")
+
+    elif context.channel == "sms":
+        # SMS: collect full response then send
         if llm_service:
+            full_response = ""
             async for chunk in llm_service.stream_response(
                 user_message, context.conversation_id, context
             ):
-                yield chunk
+                full_response += chunk
+            if sms_channel and full_response:
+                await sms_channel.send_response(context.conversation_id, full_response, role="assistant")
         else:
             logger.error("LLM service not initialized")
-            yield "I'm sorry, something went wrong."
-
-    # Send streaming response to voice channel
-    if voice_channel:
-        await voice_channel.send_response(context.conversation_id, stream_response())
-    else:
-        logger.error("Voice channel not initialized")
 
 
 if __name__ == "__main__":
@@ -118,13 +132,17 @@ if __name__ == "__main__":
     # Register callback for message ready; with SessionManager, streaming tasks are cancellable
     tac.on_message_ready(handle_message_ready)
 
-    # Initialize channel with session manager
+    # Initialize voice channel with session manager
     voice_channel = VoiceChannel(
         tac=tac,
         session_manager=session_manager,
     )
     logger.info("[SETUP] Voice channel initialized with SessionManager for interrupt handling")
 
-    # Create and start TACServer
-    server = TACServer(tac=tac, voice_channel=voice_channel)
+    # Initialize SMS channel
+    sms_channel = SMSChannel(tac)
+    logger.info("[SETUP] SMS channel initialized")
+
+    # Create and start TACServer with both channels
+    server = TACServer(tac=tac, voice_channel=voice_channel, sms_channel=sms_channel)
     server.start()
